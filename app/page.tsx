@@ -7,6 +7,8 @@ import Trabajos from "./lp/_components/Trabajos";
 import QuienesSomos from "./lp/_components/QuienesSomos";
 import Footer from "./lp/_components/Footer";
 
+export const revalidate = 3600;
+
 export default function Homepage() {
   return (
     <>

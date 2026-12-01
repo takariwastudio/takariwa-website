@@ -19,6 +19,7 @@ export function TiptapEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
       StarterKit,
       Image.configure({ inline: false, allowBase64: false }),
@@ -59,9 +60,12 @@ export function TiptapEditor({
   }
 
   function handleYoutube() {
-    const url = prompt("Pega la URL del video de YouTube o Vimeo:");
+    const url = prompt("Pega la URL del video de YouTube:");
     if (!url || !editor) return;
-    editor.commands.setYoutubeVideo({ src: url });
+    const ok = editor.commands.setYoutubeVideo({ src: url.trim() });
+    if (!ok) {
+      alert("Ingresa una URL válida de YouTube (watch, youtu.be o shorts).");
+    }
   }
 
   function handleLink() {

@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isAdminAuthenticated } from "@/lib/admin-guard";
 import { createServerSupabase } from "@/lib/supabase/server";
+import type { TablesUpdate } from "@/lib/supabase/database.types";
 import type { ProjectCategory } from "@/lib/projects";
 
 export interface ActionResult {
@@ -25,13 +27,16 @@ function slugify(text: string) {
 }
 
 function slugifyFileName(name: string) {
-  return name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9.]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+  return (
+    name
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9.]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80) || "imagen"
+  );
 }
 
 function parseLines(raw: string) {
@@ -68,7 +73,17 @@ function parseCategory(value: unknown): ProjectCategory | null {
     : null;
 }
 
+function extractProjectStoragePath(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const part = url.split("/project-images/")[1];
+  return part ? decodeURIComponent(part) : null;
+}
+
 export async function createProject(formData: FormData): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const title = formData.get("title")?.toString().trim() ?? "";
   const tag = formData.get("tag")?.toString().trim() ?? "";
   const category = parseCategory(formData.get("category")?.toString());
@@ -126,8 +141,10 @@ export async function createProject(formData: FormData): Promise<ActionResult> {
   }
 
   revalidatePath("/admin/trabajos");
-  revalidatePath("/lp");
+  revalidatePath("/");
   revalidatePath("/trabajos");
+  revalidatePath(`/trabajos/${slug}`);
+  revalidatePath("/sitemap.xml");
 
   return { ok: true };
 }
@@ -136,6 +153,10 @@ export async function updateProject(
   id: string,
   formData: FormData,
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const title = formData.get("title")?.toString().trim() ?? "";
   const tag = formData.get("tag")?.toString().trim() ?? "";
   const category = parseCategory(formData.get("category")?.toString());
@@ -151,7 +172,17 @@ export async function updateProject(
 
   const supabase = createServerSupabase();
 
-  const updates: Record<string, unknown> = {
+  const { data: existing } = await supabase
+    .from("projects")
+    .select("slug, hero_image_url")
+    .eq("id", id)
+    .single();
+
+  if (!existing) {
+    return { ok: false, error: "No se encontró el proyecto." };
+  }
+
+  const updates: TablesUpdate<"projects"> = {
     title,
     tag,
     category,
@@ -161,19 +192,15 @@ export async function updateProject(
     video_urls: videoUrls,
   };
 
-  if (hero instanceof File && hero.size > 0) {
-    const { data: existing } = await supabase
-      .from("projects")
-      .select("slug")
-      .eq("id", id)
-      .single();
+  let newHeroPath: string | null = null;
 
-    const slug = existing?.slug ?? id;
-    const heroFileName = `${slug}/hero-${crypto.randomUUID()}-${slugifyFileName(hero.name)}`;
+  if (hero instanceof File && hero.size > 0) {
+    const slug = existing.slug || id;
+    newHeroPath = `${slug}/hero-${crypto.randomUUID()}-${slugifyFileName(hero.name)}`;
 
     const { error: uploadError } = await supabase.storage
       .from("project-images")
-      .upload(heroFileName, hero, {
+      .upload(newHeroPath, hero, {
         contentType: hero.type || "image/webp",
         upsert: false,
       });
@@ -185,7 +212,7 @@ export async function updateProject(
 
     const {
       data: { publicUrl },
-    } = supabase.storage.from("project-images").getPublicUrl(heroFileName);
+    } = supabase.storage.from("project-images").getPublicUrl(newHeroPath);
 
     updates.hero_image_url = publicUrl;
   }
@@ -197,23 +224,38 @@ export async function updateProject(
 
   if (error) {
     console.error("Error actualizando proyecto:", error);
+    if (newHeroPath) {
+      await supabase.storage.from("project-images").remove([newHeroPath]);
+    }
     return { ok: false, error: "No se pudo actualizar el proyecto." };
+  }
+
+  if (newHeroPath) {
+    const oldHeroPath = extractProjectStoragePath(existing.hero_image_url);
+    if (oldHeroPath && oldHeroPath !== newHeroPath) {
+      await supabase.storage.from("project-images").remove([oldHeroPath]);
+    }
   }
 
   revalidatePath("/admin/trabajos");
   revalidatePath(`/admin/trabajos/${id}`);
-  revalidatePath("/lp");
+  revalidatePath("/");
   revalidatePath("/trabajos");
+  revalidatePath(`/trabajos/${existing.slug}`);
 
   return { ok: true };
 }
 
 export async function deleteProject(id: string): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const supabase = createServerSupabase();
 
   const { data: project } = await supabase
     .from("projects")
-    .select("hero_image_url")
+    .select("slug, hero_image_url")
     .eq("id", id)
     .single();
 
@@ -233,8 +275,7 @@ export async function deleteProject(id: string): Promise<ActionResult> {
     project?.hero_image_url,
     ...(images ?? []).map((row) => row.image_url),
   ]
-    .filter((url): url is string => Boolean(url))
-    .map((url) => url.split("/project-images/")[1])
+    .map((url) => extractProjectStoragePath(url))
     .filter((path): path is string => Boolean(path));
 
   if (paths.length > 0) {
@@ -242,8 +283,10 @@ export async function deleteProject(id: string): Promise<ActionResult> {
   }
 
   revalidatePath("/admin/trabajos");
-  revalidatePath("/lp");
+  revalidatePath("/");
   revalidatePath("/trabajos");
+  if (project?.slug) revalidatePath(`/trabajos/${project.slug}`);
+  revalidatePath("/sitemap.xml");
 
   return { ok: true };
 }
@@ -252,6 +295,10 @@ export async function addProjectImages(
   projectId: string,
   formData: FormData,
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const files = formData
     .getAll("images")
     .filter((entry): entry is File => entry instanceof File && entry.size > 0);
@@ -312,6 +359,7 @@ export async function addProjectImages(
 
   revalidatePath(`/admin/trabajos/${projectId}`);
   revalidatePath("/trabajos");
+  if (project?.slug) revalidatePath(`/trabajos/${project.slug}`);
 
   return { ok: true };
 }
@@ -321,7 +369,17 @@ export async function deleteProjectImage(
   projectId: string,
   imageUrl: string,
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const supabase = createServerSupabase();
+
+  const { data: project } = await supabase
+    .from("projects")
+    .select("slug")
+    .eq("id", projectId)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("project_images")
@@ -333,13 +391,14 @@ export async function deleteProjectImage(
     return { ok: false, error: "No se pudo eliminar la imagen." };
   }
 
-  const path = imageUrl.split("/project-images/")[1];
+  const path = extractProjectStoragePath(imageUrl);
   if (path) {
     await supabase.storage.from("project-images").remove([path]);
   }
 
   revalidatePath(`/admin/trabajos/${projectId}`);
   revalidatePath("/trabajos");
+  if (project?.slug) revalidatePath(`/trabajos/${project.slug}`);
 
   return { ok: true };
 }
@@ -347,6 +406,14 @@ export async function deleteProjectImage(
 export async function reorderProjects(
   orderedIds: string[],
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    return { ok: false, error: "Lista de proyectos inválida." };
+  }
+
   const supabase = createServerSupabase();
 
   const updates = orderedIds.map((id, index) =>

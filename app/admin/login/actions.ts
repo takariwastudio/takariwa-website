@@ -1,31 +1,77 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createSessionToken } from "@/lib/admin-session";
+import {
+  createSessionToken,
+  MIN_SESSION_SECRET_LENGTH,
+  timingSafeEqualStrings,
+} from "@/lib/admin-session";
+import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export interface LoginState {
   error?: string;
+}
+
+function sanitizeNextPath(raw: string): string {
+  if (
+    (raw === "/admin" || raw.startsWith("/admin/")) &&
+    !raw.startsWith("/admin/login")
+  ) {
+    return raw;
+  }
+  return "/admin";
 }
 
 export async function loginAdmin(
   _prevState: LoginState,
   formData: FormData,
 ): Promise<LoginState> {
-  const user = String(formData.get("user") ?? "");
-  const password = String(formData.get("password") ?? "");
-  const next = String(formData.get("next") ?? "/admin");
+  const hdrs = await headers();
+  const ip = getClientIp(hdrs);
 
-  if (
-    user !== process.env.ADMIN_USER ||
-    password !== process.env.ADMIN_PASSWORD
-  ) {
-    return { error: "Usuario o contraseña incorrectos." };
+  const rl = await checkDistributedRateLimit(
+    "admin-login",
+    ip,
+    5,
+    15 * 60 * 1000,
+  );
+  if (!rl.allowed) {
+    return {
+      error:
+        "Demasiados intentos de inicio de sesión. Espera unos minutos e intenta de nuevo.",
+    };
   }
 
+  const expectedUser = process.env.ADMIN_USER;
+  const expectedPassword = process.env.ADMIN_PASSWORD;
   const secret = process.env.ADMIN_SESSION_SECRET;
-  if (!secret) {
-    return { error: "Falta configurar ADMIN_SESSION_SECRET en el servidor." };
+
+  if (
+    !expectedUser ||
+    !expectedPassword ||
+    !secret ||
+    secret.length < MIN_SESSION_SECRET_LENGTH
+  ) {
+    console.error(
+      "Configuración de autenticación incompleta en el servidor (ADMIN_USER, ADMIN_PASSWORD o ADMIN_SESSION_SECRET >= 32 chars).",
+    );
+    return {
+      error: "Configuración de autenticación incompleta en el servidor.",
+    };
+  }
+
+  const user = String(formData.get("user") ?? "");
+  const password = String(formData.get("password") ?? "");
+  const next = sanitizeNextPath(String(formData.get("next") ?? "/admin"));
+
+  const [userOk, passOk] = await Promise.all([
+    timingSafeEqualStrings(user, expectedUser),
+    timingSafeEqualStrings(password, expectedPassword),
+  ]);
+
+  if (!userOk || !passOk) {
+    return { error: "Usuario o contraseña incorrectos." };
   }
 
   const token = await createSessionToken(secret);
@@ -35,10 +81,10 @@ export async function loginAdmin(
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7, // 7 días
+    maxAge: 60 * 60 * 24 * 7,
   });
 
-  redirect(next.startsWith("/admin") ? next : "/admin");
+  redirect(next);
 }
 
 export async function logoutAdmin() {

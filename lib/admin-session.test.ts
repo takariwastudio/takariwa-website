@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { createSessionToken, verifySessionToken } from "./admin-session";
+import {
+  createSessionToken,
+  timingSafeEqualStrings,
+  verifySessionToken,
+} from "./admin-session";
 
 describe("admin-session", () => {
   it("crea y verifica token válido", async () => {
@@ -25,5 +29,12 @@ describe("admin-session", () => {
     const secret = "d".repeat(32);
     const token = await createSessionToken(secret, -1); // ya expirado
     expect(await verifySessionToken(token, secret)).toBe(false);
+  });
+  it("compara strings en tiempo constante incluso con longitudes distintas", async () => {
+    expect(await timingSafeEqualStrings("clave-secreta", "clave-secreta")).toBe(
+      true,
+    );
+    expect(await timingSafeEqualStrings("clave", "clave-secreta")).toBe(false);
+    expect(await timingSafeEqualStrings("", "clave-secreta")).toBe(false);
   });
 });

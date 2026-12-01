@@ -1,4 +1,5 @@
 import { getProjects } from "@/lib/projects";
+import { SITE_URL } from "@/lib/site";
 import SiteFooter from "../_components/SiteFooter";
 import SiteNav from "../_components/SiteNav";
 import TrabajosList from "./_components/TrabajosList";
@@ -12,11 +13,11 @@ export const metadata: Metadata = {
     title: "Trabajos | Takariwa Studio",
     description:
       "Todos los proyectos de Takariwa Studio, branding, desarrollo web y producción audiovisual desde Maracay para donde sea necesario.",
-    url: "https://takariwa.studio/trabajos",
+    url: `${SITE_URL}/trabajos`,
   },
 };
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export default async function TrabajosPage() {
   const projects = await getProjects();

@@ -5,10 +5,13 @@ import { headers } from "next/headers";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { notifyNewBrief } from "@/lib/email";
 import { notifyDiscordBrief } from "@/lib/discord";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
-  isValidEmail,
+  ALLOWED_BRIEF_UPLOAD_MIMES,
+  MAX_BRIEF_FILE_BYTES,
   isHoneypotTriggered,
+  isValidBriefType,
+  isValidEmail,
   validateBriefPayloadSize,
   validateContacto,
   validateEmpresa,
@@ -20,10 +23,112 @@ export interface SubmitResult {
   error?: string;
 }
 
+export interface SignedUploadResult {
+  ok: boolean;
+  path?: string;
+  token?: string;
+  publicUrl?: string;
+  error?: string;
+}
+
+function slugifyFileName(name: string) {
+  return (
+    name
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9.]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80) || "archivo"
+  );
+}
+
+export async function createBriefUploadUrl(
+  type: BriefType,
+  fileName: string,
+  mimeType: string,
+  fileSize: number,
+): Promise<SignedUploadResult> {
+  if (!isValidBriefType(type)) {
+    return { ok: false, error: "Tipo de brief inválido." };
+  }
+
+  if (
+    !mimeType ||
+    !(ALLOWED_BRIEF_UPLOAD_MIMES as readonly string[]).includes(mimeType)
+  ) {
+    return {
+      ok: false,
+      error: "Formato de archivo no permitido (usa imagen, video MP4/WebM o PDF).",
+    };
+  }
+
+  if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_BRIEF_FILE_BYTES) {
+    return {
+      ok: false,
+      error: "Cada archivo debe pesar máximo 15 MB.",
+    };
+  }
+
+  try {
+    const hdrs = await headers();
+    const ip = getClientIp(hdrs);
+    const rl = await checkDistributedRateLimit(
+      "brief-upload",
+      ip,
+      20,
+      15 * 60 * 1000,
+    );
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        error: "Demasiadas subidas seguidas. Intenta de nuevo en unos minutos.",
+      };
+    }
+  } catch {
+    // best-effort
+  }
+
+  const supabase = createServerSupabase();
+  const path = `${type}/${crypto.randomUUID()}-${slugifyFileName(fileName)}`;
+
+  const { data, error } = await supabase.storage
+    .from("brief-uploads")
+    .createSignedUploadUrl(path);
+
+  if (error || !data) {
+    console.error("Error creando URL firmada para brief:", error);
+    return {
+      ok: false,
+      error: "No se pudo preparar la subida del archivo.",
+    };
+  }
+
+  const {
+    data: { publicUrl },
+  } = supabase.storage.from("brief-uploads").getPublicUrl(path);
+
+  return {
+    ok: true,
+    path: data.path,
+    token: data.token,
+    publicUrl,
+  };
+}
+
 export async function submitBrief(
   type: BriefType,
   data: BriefFormData,
 ): Promise<SubmitResult> {
+  if (!isValidBriefType(type)) {
+    return { ok: false, error: "Tipo de brief inválido." };
+  }
+
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return { ok: false, error: "Datos inválidos." };
+  }
+
   if (isHoneypotTriggered(data as Record<string, unknown>)) {
     console.warn("Honeypot triggered en submitBrief", { type });
     return { ok: true };
@@ -31,11 +136,13 @@ export async function submitBrief(
 
   try {
     const hdrs = await headers();
-    const ip =
-      hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      hdrs.get("x-real-ip") ||
-      "unknown";
-    const rl = checkRateLimit(`brief:${type}`, ip, 5, 10 * 60 * 1000);
+    const ip = getClientIp(hdrs);
+    const rl = await checkDistributedRateLimit(
+      `brief:${type}`,
+      ip,
+      5,
+      10 * 60 * 1000,
+    );
     if (!rl.allowed) {
       return {
         ok: false,
@@ -47,7 +154,9 @@ export async function submitBrief(
   }
 
   const empresa = String(data.nombre_marca ?? data.empresa ?? "").trim();
-  const contactoNombre = String(data.responsable ?? data.contacto ?? "").trim();
+  const contactoNombre = String(
+    data.responsable ?? data.contacto ?? "",
+  ).trim();
   const email = String(data.email ?? "").trim();
 
   const empresaErr = validateEmpresa(empresa);
@@ -83,12 +192,6 @@ export async function submitBrief(
     };
   }
 
-  // No queremos que el usuario espere a que salgan el correo y Discord antes
-  // de ver "Listo." — pero tampoco podemos simplemente no esperarlos (void),
-  // porque en Vercel la función serverless puede congelarse justo después de
-  // responder, matando cualquier trabajo pendiente a mitad de camino. after()
-  // es la forma correcta: la plataforma mantiene la ejecución viva hasta que
-  // esto termine, sin bloquear la respuesta que ya recibió el usuario.
   after(async () => {
     await Promise.allSettled([
       notifyNewBrief(type, inserted.id, empresa, contactoNombre, email, data),

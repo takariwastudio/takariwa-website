@@ -17,6 +17,8 @@ import { STEPS as AUDIOVISUAL_STEPS } from "@/app/briefs/audiovisual_brief/steps
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { StatusSelect } from "./StatusSelect";
+import { BriefNotesForm } from "./BriefNotesForm";
+import { DeleteBriefButton } from "./DeleteBriefButton";
 
 export const dynamic = "force-dynamic";
 
@@ -60,23 +62,35 @@ export default async function AdminBriefDetailPage({
         Todos los briefs
       </Link>
 
-      <div className="mt-6 flex items-center gap-3">
-        <Badge variant={BRIEF_TYPE_VARIANT[type]}>
-          {BRIEF_TYPE_LABEL[type]}
-        </Badge>
-        <StatusSelect id={brief.id} initialStatus={brief.status} />
-        <span className="font-body text-xs text-muted-foreground">
-          {new Date(brief.created_at).toLocaleString("es-VE")}
-        </span>
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge variant={BRIEF_TYPE_VARIANT[type]}>
+            {BRIEF_TYPE_LABEL[type]}
+          </Badge>
+          <StatusSelect id={brief.id} initialStatus={brief.status} />
+          <span className="font-body text-xs text-muted-foreground">
+            {new Date(brief.created_at).toLocaleString("es-VE")}
+          </span>
+        </div>
+
+        <DeleteBriefButton id={brief.id} />
       </div>
-      <h1 className="font-display mt-1 text-4xl tracking-wide text-foreground">
+
+      <h1 className="font-display mt-2 text-4xl tracking-wide text-foreground">
         {brief.empresa}
       </h1>
       <p className="font-body text-foreground/70">
         {brief.contacto} {brief.email && <>· {brief.email}</>}
       </p>
 
-      <div className="mt-10 flex flex-col gap-4">
+      <Card className="mt-6 p-4 sm:p-5">
+        <h2 className="font-display mb-2 text-lg tracking-wide text-accent">
+          Notas internas
+        </h2>
+        <BriefNotesForm id={brief.id} initialNotes={brief.notes ?? ""} />
+      </Card>
+
+      <div className="mt-6 flex flex-col gap-4">
         {steps.map((s) => {
           const rows = s.fields
             .map((f) => {

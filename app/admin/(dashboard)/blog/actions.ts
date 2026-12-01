@@ -1,7 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isAdminAuthenticated } from "@/lib/admin-guard";
+import { sanitizeBlogHtml } from "@/lib/sanitize-html";
 import { createServerSupabase } from "@/lib/supabase/server";
+import type { TablesUpdate } from "@/lib/supabase/database.types";
 import type { PostCategory, PostStatus } from "@/lib/posts";
 
 export interface ActionResult {
@@ -17,6 +20,8 @@ const VALID_CATEGORIES: PostCategory[] = [
   "casos de estudio",
 ];
 
+const VALID_STATUSES: PostStatus[] = ["draft", "published"];
+
 function slugify(text: string) {
   return text
     .toLowerCase()
@@ -27,19 +32,44 @@ function slugify(text: string) {
 }
 
 function slugifyFileName(name: string) {
-  return name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9.]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+  return (
+    name
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9.]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80) || "imagen"
+  );
 }
 
 function parseCategory(value: unknown): PostCategory | null {
   return VALID_CATEGORIES.includes(value as PostCategory)
     ? (value as PostCategory)
     : null;
+}
+
+function parseStatus(value: unknown): PostStatus {
+  return VALID_STATUSES.includes(value as PostStatus)
+    ? (value as PostStatus)
+    : "draft";
+}
+
+function extractBlogStoragePath(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const part = url.split("/blog-images/")[1];
+  return part ? decodeURIComponent(part.split("?")[0]) : null;
+}
+
+function extractInlineBlogStoragePaths(html: string): string[] {
+  const paths = new Set<string>();
+  const regex = /\/blog-images\/([^"'\s<>?]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null) {
+    if (match[1]) paths.add(decodeURIComponent(match[1]));
+  }
+  return Array.from(paths);
 }
 
 async function uniqueSlug(
@@ -64,12 +94,18 @@ async function uniqueSlug(
 }
 
 export async function createPost(formData: FormData): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const title = formData.get("title")?.toString().trim() ?? "";
   const excerpt = formData.get("excerpt")?.toString().trim() ?? "";
   const category = parseCategory(formData.get("category")?.toString());
-  const author = formData.get("author")?.toString().trim() || "Takariwa Studio";
-  const content = formData.get("content")?.toString() ?? "";
-  const status = (formData.get("status")?.toString() ?? "draft") as PostStatus;
+  const author =
+    formData.get("author")?.toString().trim() || "Takariwa Studio";
+  const rawContent = formData.get("content")?.toString() ?? "";
+  const content = sanitizeBlogHtml(rawContent);
+  const status = parseStatus(formData.get("status")?.toString());
   const cover = formData.get("cover");
 
   if (!title || !category) {
@@ -80,13 +116,14 @@ export async function createPost(formData: FormData): Promise<ActionResult> {
   const slug = await uniqueSlug(supabase, slugify(title));
 
   let coverUrl: string | null = null;
+  let uploadedCoverPath: string | null = null;
 
   if (cover instanceof File && cover.size > 0) {
-    const fileName = `${slug}-cover-${crypto.randomUUID()}-${slugifyFileName(cover.name)}`;
+    uploadedCoverPath = `${slug}-cover-${crypto.randomUUID()}-${slugifyFileName(cover.name)}`;
 
     const { error: uploadError } = await supabase.storage
       .from("blog-images")
-      .upload(fileName, cover, {
+      .upload(uploadedCoverPath, cover, {
         contentType: cover.type || "image/webp",
         upsert: false,
       });
@@ -98,10 +135,12 @@ export async function createPost(formData: FormData): Promise<ActionResult> {
 
     const {
       data: { publicUrl },
-    } = supabase.storage.from("blog-images").getPublicUrl(fileName);
+    } = supabase.storage.from("blog-images").getPublicUrl(uploadedCoverPath);
 
     coverUrl = publicUrl;
   }
+
+  const nowIso = new Date().toISOString();
 
   const { error: insertError } = await supabase.from("posts").insert({
     slug,
@@ -112,20 +151,22 @@ export async function createPost(formData: FormData): Promise<ActionResult> {
     content,
     status,
     cover_image_url: coverUrl,
-    published_at: status === "published" ? new Date().toISOString() : null,
+    published_at: status === "published" ? nowIso : null,
+    updated_at: nowIso,
   });
 
   if (insertError) {
     console.error("Error guardando post:", insertError);
-    if (coverUrl) {
-      const path = coverUrl.split("/blog-images/")[1];
-      if (path) await supabase.storage.from("blog-images").remove([path]);
+    if (uploadedCoverPath) {
+      await supabase.storage.from("blog-images").remove([uploadedCoverPath]);
     }
     return { ok: false, error: "No se pudo guardar el artículo." };
   }
 
   revalidatePath("/admin/blog");
   revalidatePath("/blog");
+  revalidatePath(`/blog/${slug}`);
+  revalidatePath("/sitemap.xml");
 
   return { ok: true };
 }
@@ -134,12 +175,18 @@ export async function updatePost(
   id: string,
   formData: FormData,
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const title = formData.get("title")?.toString().trim() ?? "";
   const excerpt = formData.get("excerpt")?.toString().trim() ?? "";
   const category = parseCategory(formData.get("category")?.toString());
-  const author = formData.get("author")?.toString().trim() || "Takariwa Studio";
-  const content = formData.get("content")?.toString() ?? "";
-  const status = (formData.get("status")?.toString() ?? "draft") as PostStatus;
+  const author =
+    formData.get("author")?.toString().trim() || "Takariwa Studio";
+  const rawContent = formData.get("content")?.toString() ?? "";
+  const content = sanitizeBlogHtml(rawContent);
+  const status = parseStatus(formData.get("status")?.toString());
   const cover = formData.get("cover");
 
   if (!title || !category) {
@@ -148,29 +195,40 @@ export async function updatePost(
 
   const supabase = createServerSupabase();
 
-  const updates: Record<string, unknown> = {
+  const { data: existing } = await supabase
+    .from("posts")
+    .select("slug, published_at, cover_image_url, content")
+    .eq("id", id)
+    .single();
+
+  if (!existing) {
+    return { ok: false, error: "No se encontró el artículo." };
+  }
+
+  const nowIso = new Date().toISOString();
+  const publishedAt =
+    status === "published" ? (existing.published_at ?? nowIso) : null;
+
+  const updates: TablesUpdate<"posts"> = {
     title,
     excerpt,
     category,
     author,
     content,
     status,
-    published_at: status === "published" ? new Date().toISOString() : null,
+    published_at: publishedAt,
+    updated_at: nowIso,
   };
 
-  if (cover instanceof File && cover.size > 0) {
-    const { data: existing } = await supabase
-      .from("posts")
-      .select("slug")
-      .eq("id", id)
-      .single();
+  let newCoverPath: string | null = null;
 
-    const slug = existing?.slug ?? id;
-    const fileName = `${slug}-cover-${crypto.randomUUID()}-${slugifyFileName(cover.name)}`;
+  if (cover instanceof File && cover.size > 0) {
+    const slug = existing.slug || id;
+    newCoverPath = `${slug}-cover-${crypto.randomUUID()}-${slugifyFileName(cover.name)}`;
 
     const { error: uploadError } = await supabase.storage
       .from("blog-images")
-      .upload(fileName, cover, {
+      .upload(newCoverPath, cover, {
         contentType: cover.type || "image/webp",
         upsert: false,
       });
@@ -182,7 +240,7 @@ export async function updatePost(
 
     const {
       data: { publicUrl },
-    } = supabase.storage.from("blog-images").getPublicUrl(fileName);
+    } = supabase.storage.from("blog-images").getPublicUrl(newCoverPath);
 
     updates.cover_image_url = publicUrl;
   }
@@ -191,22 +249,52 @@ export async function updatePost(
 
   if (error) {
     console.error("Error actualizando post:", error);
+    if (newCoverPath) {
+      await supabase.storage.from("blog-images").remove([newCoverPath]);
+    }
     return { ok: false, error: "No se pudo actualizar el artículo." };
+  }
+
+  const pathsToRemove: string[] = [];
+
+  if (newCoverPath) {
+    const oldCoverPath = extractBlogStoragePath(existing.cover_image_url);
+    if (oldCoverPath && oldCoverPath !== newCoverPath) {
+      pathsToRemove.push(oldCoverPath);
+    }
+  }
+
+  const previousInlinePaths = extractInlineBlogStoragePaths(existing.content);
+  const currentInlinePaths = new Set(extractInlineBlogStoragePaths(content));
+  for (const oldPath of previousInlinePaths) {
+    if (!currentInlinePaths.has(oldPath)) {
+      pathsToRemove.push(oldPath);
+    }
+  }
+
+  if (pathsToRemove.length > 0) {
+    await supabase.storage.from("blog-images").remove(pathsToRemove);
   }
 
   revalidatePath("/admin/blog");
   revalidatePath(`/admin/blog/${id}`);
   revalidatePath("/blog");
+  revalidatePath(`/blog/${existing.slug}`);
+  revalidatePath("/sitemap.xml");
 
   return { ok: true };
 }
 
 export async function deletePost(id: string): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const supabase = createServerSupabase();
 
   const { data: post } = await supabase
     .from("posts")
-    .select("cover_image_url")
+    .select("slug, cover_image_url, content")
     .eq("id", id)
     .single();
 
@@ -217,15 +305,23 @@ export async function deletePost(id: string): Promise<ActionResult> {
     return { ok: false, error: "No se pudo eliminar el artículo." };
   }
 
-  if (post?.cover_image_url) {
-    const path = post.cover_image_url.split("/blog-images/")[1];
-    if (path) {
-      await supabase.storage.from("blog-images").remove([path]);
-    }
+  const pathsToRemove = new Set<string>();
+  const coverPath = extractBlogStoragePath(post?.cover_image_url);
+  if (coverPath) pathsToRemove.add(coverPath);
+  for (const inlinePath of extractInlineBlogStoragePaths(post?.content ?? "")) {
+    pathsToRemove.add(inlinePath);
+  }
+
+  if (pathsToRemove.size > 0) {
+    await supabase.storage
+      .from("blog-images")
+      .remove(Array.from(pathsToRemove));
   }
 
   revalidatePath("/admin/blog");
   revalidatePath("/blog");
+  if (post?.slug) revalidatePath(`/blog/${post.slug}`);
+  revalidatePath("/sitemap.xml");
 
   return { ok: true };
 }
@@ -233,6 +329,10 @@ export async function deletePost(id: string): Promise<ActionResult> {
 export async function uploadBlogImage(
   formData: FormData,
 ): Promise<{ ok: boolean; url?: string; error?: string }> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const image = formData.get("image");
 
   if (!(image instanceof File) || image.size === 0) {

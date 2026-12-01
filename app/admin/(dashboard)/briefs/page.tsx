@@ -1,11 +1,18 @@
 import Link from "next/link";
+import { Download } from "lucide-react";
 import { createServerSupabase } from "@/lib/supabase/server";
 import {
   BRIEF_TYPE_LABEL,
   BRIEF_TYPE_VARIANT,
   type BriefType,
 } from "@/app/briefs/_shared/types";
-import { statusLabel, statusVariant } from "@/lib/brief-status";
+import {
+  STATUSES,
+  STATUS_LABEL,
+  statusLabel,
+  statusVariant,
+  type BriefStatus,
+} from "@/lib/brief-status";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -13,10 +20,6 @@ export const dynamic = "force-dynamic";
 
 const ALL_TYPES: BriefType[] = ["web", "diseno", "social", "audiovisual"];
 
-// Anchos fijos por columna — con table-layout:fixed, esto es lo que evita
-// que las columnas "bailen" de tamaño al cambiar de pestaña según el largo
-// del contenido que traiga cada filtro. Solo aplica en la tabla de md+; en
-// mobile se usa la vista de tarjetas de más abajo.
 const COLS = [
   { width: "26%", label: "Empresa" },
   { width: "28%", label: "Contacto" },
@@ -30,12 +33,26 @@ const PAGE_SIZE = 20;
 export default async function AdminBriefListPage({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string; page?: string }>;
+  searchParams: Promise<{
+    type?: string;
+    status?: string;
+    q?: string;
+    page?: string;
+  }>;
 }) {
-  const { type, page: pageRaw } = await searchParams;
+  const {
+    type,
+    status: statusRaw,
+    q: qRaw,
+    page: pageRaw,
+  } = await searchParams;
   const filter = ALL_TYPES.includes(type as BriefType)
     ? (type as BriefType)
     : "all";
+  const statusFilter = STATUSES.includes(statusRaw as BriefStatus)
+    ? (statusRaw as BriefStatus)
+    : "all";
+  const q = (qRaw ?? "").trim().slice(0, 80);
   const page = Math.max(1, parseInt(pageRaw ?? "1", 10) || 1);
   const from = (page - 1) * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
@@ -50,6 +67,16 @@ export default async function AdminBriefListPage({
     .range(from, to);
 
   if (filter !== "all") query = query.eq("type", filter);
+  if (statusFilter !== "all") query = query.eq("status", statusFilter);
+
+  if (q) {
+    const safeQ = q.replace(/[%_,()]/g, "");
+    if (safeQ) {
+      query = query.or(
+        `empresa.ilike.%${safeQ}%,contacto.ilike.%${safeQ}%,email.ilike.%${safeQ}%`,
+      );
+    }
+  }
 
   const { data: briefs, error, count } = await query;
   const totalPages = Math.max(1, Math.ceil((count ?? 0) / PAGE_SIZE));
@@ -59,24 +86,54 @@ export default async function AdminBriefListPage({
     ...ALL_TYPES.map((t) => ({ label: BRIEF_TYPE_LABEL[t], value: t })),
   ];
 
+  function buildHref(overrides: {
+    type?: string;
+    status?: string;
+    q?: string;
+    page?: number;
+  }) {
+    const params = new URLSearchParams();
+    const nextType = overrides.type ?? filter;
+    const nextStatus = overrides.status ?? statusFilter;
+    const nextQ = overrides.q !== undefined ? overrides.q : q;
+    const nextPage = overrides.page ?? 1;
+
+    if (nextType && nextType !== "all") params.set("type", nextType);
+    if (nextStatus && nextStatus !== "all") params.set("status", nextStatus);
+    if (nextQ) params.set("q", nextQ);
+    if (nextPage > 1) params.set("page", String(nextPage));
+
+    const qs = params.toString();
+    return qs ? `/admin/briefs?${qs}` : "/admin/briefs";
+  }
+
   return (
     <div className="px-4 py-6 sm:px-6 md:px-8 md:py-10">
-      <p className="font-body text-[0.7rem] tracking-[0.2em] text-accent uppercase">
-        Takariwa Studio
-      </p>
-      <h1 className="font-display mt-1 mb-6 text-3xl tracking-wide text-foreground sm:text-4xl">
-        Briefs recibidos
-      </h1>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="font-body text-[0.7rem] tracking-[0.2em] text-accent uppercase">
+            Takariwa Studio
+          </p>
+          <h1 className="font-display mt-1 text-3xl tracking-wide text-foreground sm:text-4xl">
+            Briefs recibidos
+          </h1>
+        </div>
 
-      <div className="mb-6 flex flex-wrap gap-2 md:mb-8">
+        <a
+          href="/admin/briefs/export"
+          download
+          className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 font-body text-xs font-semibold text-foreground hover:bg-muted"
+        >
+          <Download className="size-3.5" />
+          Exportar CSV
+        </a>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-2">
         {tabs.map((tab) => (
           <Link
             key={tab.value}
-            href={
-              tab.value === "all"
-                ? "/admin/briefs"
-                : `/admin/briefs?type=${tab.value}`
-            }
+            href={buildHref({ type: tab.value, page: 1 })}
             className={cn(
               "rounded-full border px-3.5 py-1.5 font-body text-sm font-semibold transition-colors sm:px-4 sm:py-2",
               filter === tab.value
@@ -89,6 +146,51 @@ export default async function AdminBriefListPage({
         ))}
       </div>
 
+      <form
+        action="/admin/briefs"
+        method="get"
+        className="mb-6 flex flex-wrap items-center gap-2 md:mb-8"
+      >
+        {filter !== "all" && <input type="hidden" name="type" value={filter} />}
+        <select
+          name="status"
+          defaultValue={statusFilter}
+          aria-label="Filtrar por estado"
+          className="rounded-full border border-border bg-card px-3.5 py-1.5 font-body text-sm text-foreground outline-none focus:border-primary"
+        >
+          <option value="all">Todos los estados</option>
+          {STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {STATUS_LABEL[st]}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="search"
+          name="q"
+          defaultValue={q}
+          placeholder="Buscar empresa, contacto o email..."
+          className="w-full rounded-full border border-border bg-card px-4 py-1.5 font-body text-sm text-foreground outline-none focus:border-primary sm:w-72"
+        />
+
+        <button
+          type="submit"
+          className="rounded-full border border-border bg-card px-4 py-1.5 font-body text-sm font-semibold text-foreground hover:bg-muted"
+        >
+          Filtrar
+        </button>
+
+        {(statusFilter !== "all" || q) && (
+          <Link
+            href={buildHref({ status: "all", q: "", page: 1 })}
+            className="px-2 font-body text-xs text-muted-foreground hover:text-foreground"
+          >
+            Limpiar filtros
+          </Link>
+        )}
+      </form>
+
       {error && (
         <p className="font-body text-sm text-destructive">
           No se pudieron cargar los briefs: {error.message}
@@ -97,14 +199,12 @@ export default async function AdminBriefListPage({
 
       {!error && briefs?.length === 0 && (
         <p className="font-body text-sm text-muted-foreground">
-          Todavía no ha llegado ningún brief.
+          No se encontraron briefs con los criterios seleccionados.
         </p>
       )}
 
       {!error && briefs && briefs.length > 0 && (
         <>
-          {/* Mobile / tablet angosto: tarjetas apiladas — 5 columnas de
-              tabla nunca iban a caber legibles en una pantalla de teléfono. */}
           <div className="flex flex-col gap-3 md:hidden">
             {briefs.map((b) => (
               <Link
@@ -138,7 +238,6 @@ export default async function AdminBriefListPage({
             ))}
           </div>
 
-          {/* md+: tabla completa. */}
           <div className="hidden overflow-hidden rounded-xl border border-border md:block">
             <table
               className="w-full font-body text-sm"
@@ -207,7 +306,7 @@ export default async function AdminBriefListPage({
               <div className="flex gap-2">
                 {page > 1 ? (
                   <Link
-                    href={`/admin/briefs${filter !== "all" ? `?type=${filter}&page=${page - 1}` : `?page=${page - 1}`}`}
+                    href={buildHref({ page: page - 1 })}
                     className="rounded-full border border-border px-4 py-1.5 font-body text-sm text-foreground hover:bg-muted"
                   >
                     ← Anterior
@@ -219,8 +318,8 @@ export default async function AdminBriefListPage({
                 )}
                 {page < totalPages ? (
                   <Link
-                    href={`/admin/briefs${filter !== "all" ? `?type=${filter}&page=${page + 1}` : `?page=${page + 1}`}`}
-                    className="rounded-full border border-border px-4 py-1.5 font-body text-sm text-foreground hover:bg-muted"
+                    href={buildHref({ page: page + 1 })}
+                    className="rounded-full border border-border bg-card px-4 py-1.5 font-body text-sm text-foreground hover:bg-muted"
                   >
                     Siguiente →
                   </Link>

@@ -19,23 +19,47 @@ interface DiscordEmbed {
   url: string;
 }
 
-async function postToDiscord(webhookUrl: string, embed: DiscordEmbed) {
+function safeFieldValue(val: string, max = 1024): string {
+  const trimmed = val.trim();
+  return trimmed ? trimmed.slice(0, max) : "—";
+}
+
+export async function postToDiscord(
+  webhookUrl: string,
+  embed: DiscordEmbed,
+): Promise<{ sent: boolean }> {
   try {
-    await fetch(webhookUrl, {
+    const res = await fetch(webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         embeds: [
           {
             ...embed,
+            fields: embed.fields.map((f) => ({
+              ...f,
+              value: safeFieldValue(f.value),
+            })),
             footer: { text: "Takariwa Studio, disturbio creativo" },
             timestamp: new Date().toISOString(),
           },
         ],
       }),
     });
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      console.error(
+        `Discord webhook respondió HTTP ${res.status}:`,
+        body.slice(0, 300),
+      );
+      return { sent: false };
+    }
+
+    return { sent: true };
   } catch (err) {
     console.error("Error enviando notificación a Discord:", err);
+    return { sent: false };
   }
 }
 
@@ -53,7 +77,7 @@ export async function notifyDiscordBrief(
     console.warn(
       "DISCORD_WEBHOOK_URL no configurado, se omite la notificación de Discord.",
     );
-    return;
+    return { sent: false };
   }
 
   const label = BRIEF_TYPE_LABEL[type];
@@ -73,14 +97,15 @@ export async function notifyDiscordBrief(
     { name: "Contacto", value: contacto || "—", inline: true },
   ];
   if (email) fields.push({ name: "Correo", value: email, inline: true });
-  if (preview)
+  if (preview) {
     fields.push({
       name: "Vistazo",
       value: preview.slice(0, 200),
       inline: false,
     });
+  }
 
-  await postToDiscord(webhookUrl, {
+  return postToDiscord(webhookUrl, {
     title: `Nuevo brief de ${label}`,
     description: `**${contacto || "Alguien"}**, de **${empresa}**, llenó el brief de ${label.toLowerCase()}.`,
     color: hexToDecimal(BRIEF_TYPE_COLOR_HEX[type]),
@@ -89,12 +114,31 @@ export async function notifyDiscordBrief(
   });
 }
 
-/**
- * Notifica un cambio de estado desde el admin (no un brief nuevo). Usa el
- * mismo canal que las alertas de brief nuevo (DISCORD_WEBHOOK_URL) salvo que
- * se defina DISCORD_STATUS_WEBHOOK_URL aparte — así se puede separar a otro
- * canal el día que haga falta, sin tocar código.
- */
+export async function notifyDiscordContact(
+  nombre: string,
+  telefono: string,
+  email: string,
+  mensaje: string,
+) {
+  const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
+
+  if (!webhookUrl) {
+    return { sent: false };
+  }
+
+  return postToDiscord(webhookUrl, {
+    title: "Nuevo contacto desde la web",
+    description: `**${nombre}** dejó un mensaje en el formulario principal.`,
+    color: hexToDecimal("f8c93d"),
+    fields: [
+      { name: "Teléfono", value: telefono || "—", inline: true },
+      { name: "Email", value: email || "—", inline: true },
+      { name: "Mensaje", value: mensaje.slice(0, 400), inline: false },
+    ],
+    url: `${SITE_URL}/admin/contactos`,
+  });
+}
+
 export async function notifyDiscordStatusChange(
   type: BriefType,
   id: string,
@@ -110,12 +154,12 @@ export async function notifyDiscordStatusChange(
     console.warn(
       "DISCORD_WEBHOOK_URL no configurado, se omite la notificación de cambio de estado.",
     );
-    return;
+    return { sent: false };
   }
 
   const adminUrl = `${SITE_URL}/admin/briefs/${id}`;
 
-  await postToDiscord(webhookUrl, {
+  return postToDiscord(webhookUrl, {
     title: "Cambio de estado",
     description: `**${empresa}**${contacto ? ` (${contacto})` : ""} pasó de estado.`,
     color: hexToDecimal(BRIEF_TYPE_COLOR_HEX[type]),

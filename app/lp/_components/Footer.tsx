@@ -7,11 +7,12 @@ export default function Footer() {
   return (
     <footer className="relative overflow-hidden bg-ink px-6 pt-16 pb-8 md:px-12 md:pt-24">
       <video
-        src="/Hiro.webm"
+        src="/hero.webm"
         autoPlay
         loop
         muted
         playsInline
+        preload="metadata"
         className="absolute inset-0 h-full w-full object-cover"
       />
       <div className="absolute inset-0 bg-ink/70" />

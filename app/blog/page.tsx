@@ -4,7 +4,7 @@ import { getPosts, POST_CATEGORIES, CATEGORY_COLORS_BLOG } from "@/lib/posts";
 import SiteNav from "../_components/SiteNav";
 import SocialLinksBar from "../_components/SocialLinksBar";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export default async function BlogPage() {
   const posts = await getPosts();

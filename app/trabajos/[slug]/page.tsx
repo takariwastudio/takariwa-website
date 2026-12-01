@@ -7,6 +7,7 @@ import {
   CATEGORY_COLORS,
 } from "@/lib/projects";
 import { toVideoEmbed } from "@/lib/video-embed";
+import { SITE_URL } from "@/lib/site";
 import SiteFooter from "../../_components/SiteFooter";
 import SiteNav from "../../_components/SiteNav";
 import type { Metadata } from "next";
@@ -37,7 +38,7 @@ export async function generateMetadata({
     openGraph: {
       title: `${project.title} | Takariwa Studio`,
       description,
-      url: `https://takariwa.studio/trabajos/${project.slug}`,
+      url: `${SITE_URL}/trabajos/${project.slug}`,
       siteName: "Takariwa Studio",
       images: [
         {
@@ -57,7 +58,7 @@ export async function generateMetadata({
   };
 }
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export default async function ProjectDetailPage({
   params,

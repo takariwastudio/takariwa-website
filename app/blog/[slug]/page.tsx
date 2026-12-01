@@ -3,10 +3,12 @@ import Link from "next/link";
 import Image from "next/image";
 import type { Metadata } from "next";
 import { getPostBySlug, CATEGORY_COLORS_BLOG } from "@/lib/posts";
+import { sanitizeBlogHtml } from "@/lib/sanitize-html";
+import { SITE_URL } from "@/lib/site";
 import SiteNav from "../../_components/SiteNav";
 import SocialLinksBar from "../../_components/SocialLinksBar";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export async function generateMetadata({
   params,
@@ -29,7 +31,7 @@ export async function generateMetadata({
     openGraph: {
       title: `${post.title} | Takariwa Studio`,
       description,
-      url: `https://takariwa.studio/blog/${post.slug}`,
+      url: `${SITE_URL}/blog/${post.slug}`,
       siteName: "Takariwa Studio",
       type: "article",
       publishedTime: post.published_at ?? undefined,
@@ -137,7 +139,7 @@ export default async function BlogPostPage({
             prose-li:marker:text-yellow
             prose-img:rounded-none prose-img:w-full
             prose-iframe:w-full prose-iframe:aspect-video"
-          dangerouslySetInnerHTML={{ __html: post.content }}
+          dangerouslySetInnerHTML={{ __html: sanitizeBlogHtml(post.content) }}
         />
       </article>
 

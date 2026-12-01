@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CreateProjectForm } from "./CreateProjectForm";
-import { DeleteProjectButton } from "./DeleteProjectButton";
 import { ProjectsList } from "./ProjectsList";
 
 export const metadata: Metadata = {

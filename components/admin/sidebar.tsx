@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Inbox,
+  MessageSquare,
   Link2,
   Building2,
   Briefcase,
@@ -24,6 +25,12 @@ import { logoutAdmin } from "@/app/admin/login/actions";
 const NAV_ITEMS = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/admin/briefs", label: "Briefs", icon: Inbox, exact: false },
+  {
+    href: "/admin/contactos",
+    label: "Contactos",
+    icon: MessageSquare,
+    exact: false,
+  },
   { href: "/admin/links", label: "Links", icon: Link2, exact: false },
   { href: "/admin/clientes", label: "Clientes", icon: Building2, exact: false },
   { href: "/admin/trabajos", label: "Trabajos", icon: Briefcase, exact: false },

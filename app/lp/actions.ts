@@ -1,8 +1,12 @@
 "use server";
 
+import { after } from "next/server";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { createServerSupabase } from "@/lib/supabase/server";
 import { notifyNewContact } from "@/lib/email";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { notifyDiscordContact } from "@/lib/discord";
+import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   isHoneypotTriggered,
   isValidEmail,
@@ -27,6 +31,10 @@ export interface ContactPayload {
 export async function submitContact(
   payload: ContactPayload & { website?: string; _hp?: string },
 ): Promise<SubmitResult> {
+  if (!payload || typeof payload !== "object") {
+    return { ok: false, error: "Datos inválidos." };
+  }
+
   if (isHoneypotTriggered(payload as unknown as Record<string, unknown>)) {
     console.warn("Honeypot triggered en submitContact");
     return { ok: true };
@@ -34,11 +42,13 @@ export async function submitContact(
 
   try {
     const hdrs = await headers();
-    const ip =
-      hdrs.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      hdrs.get("x-real-ip") ||
-      "unknown";
-    const rl = checkRateLimit("contact", ip, 5, 10 * 60 * 1000);
+    const ip = getClientIp(hdrs);
+    const rl = await checkDistributedRateLimit(
+      "contact",
+      ip,
+      5,
+      10 * 60 * 1000,
+    );
     if (!rl.allowed) {
       return {
         ok: false,
@@ -49,10 +59,10 @@ export async function submitContact(
     // best-effort
   }
 
-  const nombre = payload.nombre.trim();
-  const telefono = payload.telefono.trim();
-  const email = payload.email.trim();
-  const mensaje = payload.mensaje.trim();
+  const nombre = String(payload.nombre ?? "").trim();
+  const telefono = String(payload.telefono ?? "").trim();
+  const email = String(payload.email ?? "").trim();
+  const mensaje = String(payload.mensaje ?? "").trim();
 
   if (!payload.aceptaPolitica) {
     return {
@@ -71,17 +81,46 @@ export async function submitContact(
   const msgErr = validateMensaje(mensaje);
   if (msgErr) return { ok: false, error: msgErr };
 
-  // A diferencia de los briefs, aquí no hay persistencia en Supabase — el
-  // correo ES el registro, así que si falla el envío, se lo decimos al
-  // usuario en vez de responder "ok" en falso.
-  const result = await notifyNewContact(nombre, telefono, email, mensaje);
+  const supabase = createServerSupabase();
+  const { data: inserted, error: insertError } = await supabase
+    .from("contacts")
+    .insert({
+      nombre,
+      telefono,
+      email,
+      mensaje,
+      status: "nuevo",
+    })
+    .select("id")
+    .single();
 
-  if (!result.sent) {
-    return {
-      ok: false,
-      error: "Hubo un error enviando tu mensaje. Intenta de nuevo.",
-    };
+  if (insertError || !inserted) {
+    console.error("Error guardando contacto en Supabase:", insertError);
+    // Fallback de emergencia: si fallara el insert en DB, intentar al menos sacar el correo
+    const fallbackMail = await notifyNewContact(
+      nombre,
+      telefono,
+      email,
+      mensaje,
+    );
+    if (!fallbackMail.sent) {
+      return {
+        ok: false,
+        error: "Hubo un error registrando tu mensaje. Intenta de nuevo.",
+      };
+    }
+    return { ok: true };
   }
+
+  revalidatePath("/admin/contactos");
+  revalidatePath("/admin");
+
+  after(async () => {
+    await Promise.allSettled([
+      notifyNewContact(nombre, telefono, email, mensaje, inserted.id),
+      notifyDiscordContact(nombre, telefono, email, mensaje),
+    ]);
+  });
 
   return { ok: true };
 }

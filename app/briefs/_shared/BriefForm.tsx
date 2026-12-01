@@ -12,7 +12,11 @@ import {
   type IntroConfig,
   type StepDef,
 } from "./types";
-import { submitBrief } from "./actions";
+import { submitBrief, createBriefUploadUrl } from "./actions";
+import {
+  ALLOWED_BRIEF_UPLOAD_MIMES,
+  MAX_BRIEF_FILE_BYTES,
+} from "@/lib/validation";
 
 const ACCENTS = ["yellow", "orange", "magenta", "purple", "blue"] as const;
 type Accent = (typeof ACCENTS)[number];
@@ -231,6 +235,7 @@ export default function BriefForm({
   >("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const [pendingFiles, setPendingFiles] = useState<Record<string, File[]>>({});
   const [honeypot, setHoneypot] = useState("");
 
   const isIntro = qIndex === -1;
@@ -260,41 +265,48 @@ export default function BriefForm({
     setField(id, next);
   }
 
-  async function handleFileSelect(field: FieldDef, files: FileList | null) {
+  function handleFileSelect(field: FieldDef, files: FileList | null) {
     if (!files || files.length === 0) return;
-    const current = (data[field.id] as string[]) ?? [];
-    const room = (field.maxFiles ?? 3) - current.length;
-    const toUpload = Array.from(files).slice(0, Math.max(0, room));
-    if (toUpload.length === 0) return;
+    const currentFiles = pendingFiles[field.id] ?? [];
+    const room = (field.maxFiles ?? 3) - currentFiles.length;
+    const candidates = Array.from(files).slice(0, Math.max(0, room));
+    if (candidates.length === 0) return;
 
-    setUploading((u) => ({ ...u, [field.id]: true }));
-    const supabase = createBrowserSupabase();
-    const uploaded: string[] = [];
-
-    for (const file of toUpload) {
-      const path = `${briefType}/${crypto.randomUUID()}-${file.name}`;
-      const { error: uploadError } = await supabase.storage
-        .from("brief-uploads")
-        .upload(path, file);
-      if (uploadError) {
-        console.error("Error subiendo archivo:", uploadError);
-        continue;
+    const accepted: File[] = [];
+    for (const file of candidates) {
+      if (
+        !(ALLOWED_BRIEF_UPLOAD_MIMES as readonly string[]).includes(file.type)
+      ) {
+        setError(
+          `Formato no permitido en "${file.name}" (usa imagen, video MP4/WebM o PDF).`,
+        );
+        return;
       }
-      const { data: pub } = supabase.storage
-        .from("brief-uploads")
-        .getPublicUrl(path);
-      uploaded.push(pub.publicUrl);
+      if (file.size > MAX_BRIEF_FILE_BYTES) {
+        setError(`"${file.name}" supera el límite de 15 MB.`);
+        return;
+      }
+      accepted.push(file);
     }
 
-    setField(field.id, [...current, ...uploaded]);
-    setUploading((u) => ({ ...u, [field.id]: false }));
+    const nextFiles = [...currentFiles, ...accepted];
+    setPendingFiles((prev) => ({ ...prev, [field.id]: nextFiles }));
+    setField(
+      field.id,
+      nextFiles.map((f) => f.name),
+    );
   }
 
-  function removeFile(fieldId: string, url: string) {
-    const list = (data[fieldId] as string[]) ?? [];
+  function removeFile(fieldId: string, indexOrUrl: number | string) {
+    const currentFiles = pendingFiles[fieldId] ?? [];
+    const nextFiles =
+      typeof indexOrUrl === "number"
+        ? currentFiles.filter((_, idx) => idx !== indexOrUrl)
+        : currentFiles.filter((f) => f.name !== indexOrUrl);
+    setPendingFiles((prev) => ({ ...prev, [fieldId]: nextFiles }));
     setField(
       fieldId,
-      list.filter((u) => u !== url),
+      nextFiles.map((f) => f.name),
     );
   }
 
@@ -325,9 +337,65 @@ export default function BriefForm({
   async function handleSubmit() {
     setStatus("submitting");
     setSubmitError(null);
+
+    const uploadedData: BriefFormData = { ...data };
+    const fieldEntries = Object.entries(pendingFiles).filter(
+      ([, files]) => files.length > 0,
+    );
+
+    if (fieldEntries.length > 0) {
+      const supabase = createBrowserSupabase();
+
+      for (const [fieldId, files] of fieldEntries) {
+        setUploading((u) => ({ ...u, [fieldId]: true }));
+        const urls: string[] = [];
+
+        for (const file of files) {
+          const signed = await createBriefUploadUrl(
+            briefType,
+            file.name,
+            file.type,
+            file.size,
+          );
+          if (
+            !signed.ok ||
+            !signed.path ||
+            !signed.token ||
+            !signed.publicUrl
+          ) {
+            setUploading((u) => ({ ...u, [fieldId]: false }));
+            setStatus("error");
+            setSubmitError(
+              signed.error ?? `No se pudo subir "${file.name}".`,
+            );
+            return;
+          }
+
+          const { error: uploadError } = await supabase.storage
+            .from("brief-uploads")
+            .uploadToSignedUrl(signed.path, signed.token, file, {
+              contentType: file.type,
+            });
+
+          if (uploadError) {
+            console.error("Error subiendo archivo con URL firmada:", uploadError);
+            setUploading((u) => ({ ...u, [fieldId]: false }));
+            setStatus("error");
+            setSubmitError(`Error subiendo "${file.name}". Intenta de nuevo.`);
+            return;
+          }
+
+          urls.push(signed.publicUrl);
+        }
+
+        uploadedData[fieldId] = urls;
+        setUploading((u) => ({ ...u, [fieldId]: false }));
+      }
+    }
+
     const payload: BriefFormData = honeypot
-      ? { ...data, website: honeypot }
-      : data;
+      ? { ...uploadedData, website: honeypot }
+      : uploadedData;
     const result = await submitBrief(briefType, payload);
     if (result.ok) {
       setStatus("done");
@@ -352,7 +420,10 @@ export default function BriefForm({
             <span data-text={done.headline}>{done.headline}</span>
           </h1>
           <p className="mt-4 max-w-md font-body text-[0.95rem] leading-relaxed text-paper/80">
-            {done.body.replace("{{email}}", String(data.email))}
+            {done.body.replace(
+              "{{email}}",
+              String(data.email || "tu correo de contacto"),
+            )}
           </p>
         </motion.div>
       </div>
@@ -576,16 +647,16 @@ export default function BriefForm({
                     <div>
                       <div className="flex flex-wrap gap-2">
                         {((data[current.field.id] as string[]) ?? []).map(
-                          (url) => (
+                          (url, idx) => (
                             <span
-                              key={url}
+                              key={`${url}-${idx}`}
                               className="flex items-center gap-2 rounded-full border border-paper/15 py-2 pr-2 pl-4 font-body text-sm text-paper"
                             >
                               {url.split("/").pop()?.slice(0, 24)}
                               <button
                                 type="button"
                                 onClick={() =>
-                                  removeFile(current.field.id, url)
+                                  removeFile(current.field.id, idx)
                                 }
                                 className="rounded-full bg-paper/10 px-2 py-0.5 text-xs hover:bg-paper/20"
                                 aria-label="Quitar archivo"
@@ -605,7 +676,7 @@ export default function BriefForm({
                             : `Subir archivo (máx. ${current.field.maxFiles ?? 3})`}
                           <input
                             type="file"
-                            accept="image/*,video/*"
+                            accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,application/pdf"
                             multiple
                             className="hidden"
                             disabled={uploading[current.field.id]}

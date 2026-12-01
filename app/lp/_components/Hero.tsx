@@ -8,11 +8,12 @@ export default function Hero() {
       className="relative flex min-h-dvh flex-col overflow-hidden bg-ink px-6 pt-6 pb-6 md:px-12 md:pt-10 md:pb-10"
     >
       <video
-        src="/Hiro.webm"
+        src="/hero.webm"
         autoPlay
         loop
         muted
         playsInline
+        preload="metadata"
         className="absolute inset-0 h-full w-full object-cover"
       />
       <div className="absolute inset-0 bg-ink/60" />

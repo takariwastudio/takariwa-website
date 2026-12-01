@@ -6,6 +6,7 @@ import {
   Share2,
   Clapperboard,
   CalendarClock,
+  MessageSquare,
 } from "lucide-react";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { daysAgoISOString, bucketByDay } from "@/lib/dates";
@@ -27,8 +28,6 @@ export const dynamic = "force-dynamic";
 
 const TREND_DAYS = 30;
 
-// Un ícono por tipo — agregar un brief nuevo es una línea acá, no reescribir
-// el resto del dashboard.
 const TYPE_ICON: Record<BriefType, typeof Inbox> = {
   web: Globe,
   diseno: Palette,
@@ -40,38 +39,60 @@ export default async function AdminDashboardPage() {
   const supabase = createServerSupabase();
   const sevenDaysAgo = daysAgoISOString(7);
   const trendWindowStart = daysAgoISOString(TREND_DAYS);
+  const types = Object.keys(TYPE_ICON) as BriefType[];
 
-  // "allRows" alimenta las tarjetas de arriba (histórico completo, como
-  // siempre). "trendRows" es una consulta aparte, acotada a los últimos
-  // TREND_DAYS días, solo para las gráficas de abajo — no comparten
-  // resultado a propósito, para no confundir "total histórico" con
-  // "total de la ventana de la gráfica".
-  const [{ data: allRows }, { count: newThisWeek }, { data: trendRows }] =
-    await Promise.all([
-      supabase.from("briefs").select("type"),
+  // Conteos exactos ejecutados en Postgres (head: true evita transferir filas
+  // a memoria en Node y elimina el tope por defecto de 1.000 filas de PostgREST).
+  const [
+    totalRes,
+    newThisWeekRes,
+    newContactsRes,
+    trendRowsRes,
+    ...typeCountResults
+  ] = await Promise.all([
+    supabase.from("briefs").select("*", { count: "exact", head: true }),
+    supabase
+      .from("briefs")
+      .select("*", { count: "exact", head: true })
+      .gte("created_at", sevenDaysAgo),
+    supabase
+      .from("contacts")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "nuevo"),
+    supabase
+      .from("briefs")
+      .select("type, created_at")
+      .gte("created_at", trendWindowStart)
+      .limit(5000),
+    ...types.map((t) =>
       supabase
         .from("briefs")
         .select("*", { count: "exact", head: true })
-        .gte("created_at", sevenDaysAgo),
-      supabase
-        .from("briefs")
-        .select("type, created_at")
-        .gte("created_at", trendWindowStart),
-    ]);
+        .eq("type", t),
+    ),
+  ]);
 
-  const total = allRows?.length ?? 0;
-  const types = Object.keys(TYPE_ICON) as BriefType[];
-  const countByType = types.map((t) => ({
+  const total = totalRes.count ?? 0;
+  const newThisWeek = newThisWeekRes.count ?? 0;
+  const newContacts = newContactsRes.count ?? 0;
+  const trendRows = trendRowsRes.data ?? [];
+
+  const countByType = types.map((t, idx) => ({
     type: t,
-    count: allRows?.filter((r) => r.type === t).length ?? 0,
+    count: typeCountResults[idx]?.count ?? 0,
   }));
 
   const stats = [
     { label: "Total de briefs", value: total, icon: Inbox },
     {
       label: "Nuevos esta semana",
-      value: newThisWeek ?? 0,
+      value: newThisWeek,
       icon: CalendarClock,
+    },
+    {
+      label: "Contactos pendientes",
+      value: newContacts,
+      icon: MessageSquare,
     },
     ...countByType.map((c) => ({
       label: `Briefs de ${BRIEF_TYPE_LABEL[c.type].toLowerCase()}`,
@@ -81,13 +102,13 @@ export default async function AdminDashboardPage() {
   ];
 
   const trendData = bucketByDay(
-    (trendRows ?? []).map((r) => r.created_at),
+    trendRows.map((r) => r.created_at),
     TREND_DAYS,
   ).map((d) => ({ label: d.label, count: d.count }));
 
   const typeDataInWindow = types.map((t) => ({
     type: t,
-    count: trendRows?.filter((r) => r.type === t).length ?? 0,
+    count: trendRows.filter((r) => r.type === t).length,
   }));
 
   const typeChartData = typeDataInWindow
@@ -107,7 +128,7 @@ export default async function AdminDashboardPage() {
         Dashboard
       </h1>
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-7">
         {stats.map((s) => (
           <Card key={s.label}>
             <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -145,12 +166,18 @@ export default async function AdminDashboardPage() {
         </Card>
       </div>
 
-      <div className="mt-10">
+      <div className="mt-10 flex flex-wrap gap-3">
         <Link
           href="/admin/briefs"
           className="inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 font-body text-sm font-semibold text-primary-foreground transition-transform hover:-translate-y-0.5"
         >
           Ver todos los briefs →
+        </Link>
+        <Link
+          href="/admin/contactos"
+          className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-5 py-2.5 font-body text-sm font-semibold text-foreground transition-transform hover:-translate-y-0.5"
+        >
+          Ver contactos web →
         </Link>
       </div>
     </div>

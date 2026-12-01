@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { Bebas_Neue, Jost, Bai_Jamjuree } from "next/font/google";
 import "./globals.css";
-import Script from "next/script";
+import { SITE_URL } from "@/lib/site";
+import { Analytics } from "@/components/Analytics";
 
 const bebasNeue = Bebas_Neue({
   weight: "400",
@@ -24,7 +25,6 @@ const baiJamjuree = Bai_Jamjuree({
   display: "swap",
 });
 
-const SITE_URL = "https://takariwa.studio";
 const TITLE = "Takariwa Studio | Diseño, desarrollo web y audiovisual";
 const DESCRIPTION =
   "Estudio creativo en Maracay, Venezuela. Branding, desarrollo web y producción audiovisual para marcas que no piden permiso.";
@@ -107,18 +107,7 @@ export default function RootLayout({
       <body
         className={`${bebasNeue.variable} ${jost.variable} ${baiJamjuree.variable} font-body bg-ink text-paper min-h-dvh overflow-x-hidden`}
       >
-        <Script
-          src="https://www.googletagmanager.com/gtag/js?id=G-47ZBFYQNJH"
-          strategy="afterInteractive"
-        />
-        <Script id="google-analytics" strategy="afterInteractive">
-          {`
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
-    gtag('config', 'G-47ZBFYQNJH');
-  `}
-        </Script>
+        <Analytics />
         {children}
         <script
           type="application/ld+json"

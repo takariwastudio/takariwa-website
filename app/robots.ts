@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/site";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -6,9 +7,9 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/admin", "/api", "/lp"],
+        disallow: ["/admin", "/api", "/lp", "/briefs"],
       },
     ],
-    sitemap: "https://takariwa.studio/sitemap.xml",
+    sitemap: `${SITE_URL}/sitemap.xml`,
   };
 }

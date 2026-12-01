@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { isAdminAuthenticated } from "@/lib/admin-guard";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export interface ActionResult {
@@ -9,16 +10,23 @@ export interface ActionResult {
 }
 
 function slugifyFileName(name: string) {
-  return name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9.]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+  return (
+    name
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9.]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80) || "logo"
+  );
 }
 
 export async function addClient(formData: FormData): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const name = formData.get("name")?.toString().trim() ?? "";
   const websiteUrl = formData.get("website_url")?.toString().trim() ?? "";
   const logo = formData.get("logo");
@@ -58,13 +66,12 @@ export async function addClient(formData: FormData): Promise<ActionResult> {
 
   if (insertError) {
     console.error("Error guardando cliente:", insertError);
-    // El archivo ya se subió pero el insert falló — no dejar el logo huérfano.
     await supabase.storage.from("client-logos").remove([fileName]);
     return { ok: false, error: "No se pudo guardar el cliente." };
   }
 
   revalidatePath("/admin/clientes");
-  revalidatePath("/lp");
+  revalidatePath("/");
 
   return { ok: true };
 }
@@ -73,6 +80,10 @@ export async function deleteClient(
   id: string,
   logoUrl: string,
 ): Promise<ActionResult> {
+  if (!(await isAdminAuthenticated())) {
+    return { ok: false, error: "Sesión expirada. Vuelve a iniciar sesión." };
+  }
+
   const supabase = createServerSupabase();
 
   const { error: deleteError } = await supabase
@@ -85,16 +96,13 @@ export async function deleteClient(
     return { ok: false, error: "No se pudo eliminar el cliente." };
   }
 
-  // El path dentro del bucket es lo que viene después de "client-logos/"
-  // en la URL pública — si por lo que sea no calza, no truena el borrado
-  // del cliente en sí, solo deja el archivo huérfano en storage.
   const filePath = logoUrl.split("/client-logos/")[1];
   if (filePath) {
     await supabase.storage.from("client-logos").remove([filePath]);
   }
 
   revalidatePath("/admin/clientes");
-  revalidatePath("/lp");
+  revalidatePath("/");
 
   return { ok: true };
 }

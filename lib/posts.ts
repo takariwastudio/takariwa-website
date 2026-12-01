@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createBrowserSupabase } from "@/lib/supabase/client";
 
 export type PostCategory =
@@ -24,6 +25,7 @@ export type PostSummary = {
 export type PostDetail = PostSummary & {
   content: string;
   created_at: string;
+  updated_at: string;
 };
 
 export const POST_CATEGORIES: { key: PostCategory; label: string }[] = [
@@ -42,7 +44,7 @@ export const CATEGORY_COLORS_BLOG: Record<PostCategory, string> = {
   "casos de estudio": "var(--color-blue)",
 };
 
-export async function getPosts(): Promise<PostSummary[]> {
+export const getPosts = cache(async (): Promise<PostSummary[]> => {
   const supabase = createBrowserSupabase();
   const { data, error } = await supabase
     .from("posts")
@@ -58,24 +60,26 @@ export async function getPosts(): Promise<PostSummary[]> {
   }
 
   return (data ?? []) as PostSummary[];
-}
+});
 
-export async function getPostBySlug(slug: string): Promise<PostDetail | null> {
-  const supabase = createBrowserSupabase();
+export const getPostBySlug = cache(
+  async (slug: string): Promise<PostDetail | null> => {
+    const supabase = createBrowserSupabase();
 
-  const { data, error } = await supabase
-    .from("posts")
-    .select(
-      "id, slug, title, excerpt, cover_image_url, category, author, published_at, status, content, created_at",
-    )
-    .eq("slug", slug)
-    .eq("status", "published")
-    .single();
+    const { data, error } = await supabase
+      .from("posts")
+      .select(
+        "id, slug, title, excerpt, cover_image_url, category, author, published_at, status, content, created_at, updated_at",
+      )
+      .eq("slug", slug)
+      .eq("status", "published")
+      .maybeSingle();
 
-  if (error || !data) {
-    if (error) console.error("Error obteniendo post:", error);
-    return null;
-  }
+    if (error || !data) {
+      if (error) console.error("Error obteniendo post:", error);
+      return null;
+    }
 
-  return data as PostDetail;
-}
+    return data as PostDetail;
+  },
+);
