@@ -10,6 +10,7 @@ import {
   Link2,
   Building2,
   Briefcase,
+  BookOpen,
   ArrowLeft,
   LogOut,
   PanelLeftClose,
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { href: "/admin/links", label: "Links", icon: Link2, exact: false },
   { href: "/admin/clientes", label: "Clientes", icon: Building2, exact: false },
   { href: "/admin/trabajos", label: "Trabajos", icon: Briefcase, exact: false },
+  { href: "/admin/blog", label: "Blog", icon: BookOpen, exact: false },
 ];
 
 const STORAGE_KEY = "admin_sidebar_collapsed";
@@ -67,7 +69,14 @@ export function AdminSidebar() {
       {/* Barra superior — solo en mobile/tablet angosto. En md+ el sidebar
           normal se encarga de todo y esta barra desaparece. */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-background px-4 py-3 md:hidden">
-        <Image src="/logo.svg" alt="Takariwa Studio" width={120} height={28} unoptimized className="h-7 w-auto" />
+        <Image
+          src="/logo.svg"
+          alt="Takariwa Studio"
+          width={120}
+          height={28}
+          unoptimized
+          className="h-7 w-auto"
+        />
         <button
           type="button"
           onClick={() => setMobileOpen(true)}

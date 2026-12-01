@@ -131,3 +131,5 @@
     animation: none !important;
   }
 }
+
+@plugin "@tailwindcss/typography";

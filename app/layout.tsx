@@ -25,9 +25,9 @@ const baiJamjuree = Bai_Jamjuree({
 });
 
 const SITE_URL = "https://takariwa.studio";
-const TITLE = "Takariwa Studio";
+const TITLE = "Takariwa Studio | Diseño, desarrollo web y audiovisual";
 const DESCRIPTION =
-  "Estudio creativo en Venezuela. Construimos marcas, plataformas y contenido que no piden permiso. Con carácter, con criterio y desde Maracay para donde sea necesario.";
+  "Estudio creativo en Maracay, Venezuela. Branding, desarrollo web y producción audiovisual para marcas que no piden permiso.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -39,10 +39,11 @@ export const metadata: Metadata = {
     "diseño web Venezuela",
     "desarrollo web Venezuela",
     "branding Venezuela",
+    "producción audiovisual Venezuela",
     "disturbio creativo",
   ],
   alternates: {
-    canonical: SITE_URL,
+    canonical: "./",
   },
   robots: {
     index: true,

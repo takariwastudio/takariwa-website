@@ -5,7 +5,7 @@ import TrabajosList from "./_components/TrabajosList";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Trabajos",
+  title: "Portafolio de branding, desarrollo web y audiovisual",
   description:
     "Todos los proyectos de Takariwa Studio, branding, desarrollo web y producción audiovisual desde Maracay para donde sea necesario.",
   openGraph: {

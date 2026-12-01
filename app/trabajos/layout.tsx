@@ -9,7 +9,7 @@ const baiJamjuree = Bai_Jamjuree({
 });
 
 export const metadata: Metadata = {
-  title: "Trabajos | Takariwa Studio",
+  title: "Portafolio de branding, desarrollo web y audiovisual",
 };
 
 export default function TrabajosLayout({
