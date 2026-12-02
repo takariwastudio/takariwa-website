@@ -45,4 +45,4 @@ npm run build     # Build de producción
 ## Monitoreo Operativo
 
 - **Healthcheck:** `GET /api/health` valida conectividad con Supabase y variables críticas de servidor (responde `200` o `503`), listo para conectar a UptimeRobot o BetterStack.
-- **Exportación de Briefs:** `GET /admin/briefs/export` descarga el histórico en CSV UTF-8 (requiere sesión admin).
+- **Exportación de Briefs:** `GET /api/admin/briefs/export` descarga el histórico en CSV UTF-8 (requiere sesión admin).

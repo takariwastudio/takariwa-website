@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-guard";
 import { createServerSupabase } from "@/lib/supabase/server";
 
+export const dynamic = "force-dynamic";
+
 function csvCell(value: unknown): string {
   const str = String(value ?? "").replace(/"/g, '""');
   return `"${str}"`;
