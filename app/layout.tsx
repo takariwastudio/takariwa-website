@@ -103,7 +103,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="scroll-smooth">
+    <html lang="es" className="scroll-smooth" data-scroll-behavior="smooth">
       <body
         className={`${bebasNeue.variable} ${jost.variable} ${baiJamjuree.variable} font-body bg-ink text-paper min-h-dvh overflow-x-hidden`}
       >
