@@ -3,6 +3,7 @@
 import { after } from "next/server";
 import { headers } from "next/headers";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { isAutomatedBotRequest } from "@/lib/bot-protection";
 import { notifyNewBrief } from "@/lib/email";
 import { notifyDiscordBrief } from "@/lib/discord";
 import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -52,6 +53,10 @@ export async function createBriefUploadUrl(
 ): Promise<SignedUploadResult> {
   if (!isValidBriefType(type)) {
     return { ok: false, error: "Tipo de brief inválido." };
+  }
+
+  if (await isAutomatedBotRequest()) {
+    return { ok: false, error: "Solicitud rechazada." };
   }
 
   if (
@@ -123,6 +128,10 @@ export async function submitBrief(
 ): Promise<SubmitResult> {
   if (!isValidBriefType(type)) {
     return { ok: false, error: "Tipo de brief inválido." };
+  }
+
+  if (await isAutomatedBotRequest()) {
+    return { ok: false, error: "Solicitud rechazada." };
   }
 
   if (!data || typeof data !== "object" || Array.isArray(data)) {

@@ -1,3 +1,4 @@
+import "server-only";
 import {
   BRIEF_TYPE_LABEL,
   BRIEF_TYPE_COLOR_HEX,

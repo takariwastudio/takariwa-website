@@ -1,3 +1,4 @@
+import "server-only";
 import { Resend } from "resend";
 import type { BriefFormData, BriefType } from "@/app/briefs/_shared/types";
 import { BRIEF_TYPE_LABEL } from "@/app/briefs/_shared/types";

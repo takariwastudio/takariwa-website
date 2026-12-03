@@ -7,6 +7,8 @@ import {
   MIN_SESSION_SECRET_LENGTH,
   timingSafeEqualStrings,
 } from "@/lib/admin-session";
+import { isAutomatedBotRequest } from "@/lib/bot-protection";
+import { verifyConfiguredAdminPassword } from "@/lib/password-hash";
 import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export interface LoginState {
@@ -27,6 +29,10 @@ export async function loginAdmin(
   _prevState: LoginState,
   formData: FormData,
 ): Promise<LoginState> {
+  if (await isAutomatedBotRequest()) {
+    return { error: "Acceso denegado." };
+  }
+
   const hdrs = await headers();
   const ip = getClientIp(hdrs);
 
@@ -44,17 +50,19 @@ export async function loginAdmin(
   }
 
   const expectedUser = process.env.ADMIN_USER;
-  const expectedPassword = process.env.ADMIN_PASSWORD;
   const secret = process.env.ADMIN_SESSION_SECRET;
+  const hasPassword = Boolean(
+    process.env.ADMIN_PASSWORD_HASH?.trim() || process.env.ADMIN_PASSWORD,
+  );
 
   if (
     !expectedUser ||
-    !expectedPassword ||
+    !hasPassword ||
     !secret ||
     secret.length < MIN_SESSION_SECRET_LENGTH
   ) {
     console.error(
-      "Configuración de autenticación incompleta en el servidor (ADMIN_USER, ADMIN_PASSWORD o ADMIN_SESSION_SECRET >= 32 chars).",
+      "Configuración de autenticación incompleta en el servidor (ADMIN_USER, ADMIN_PASSWORD_HASH/ADMIN_PASSWORD o ADMIN_SESSION_SECRET >= 32 chars).",
     );
     return {
       error: "Configuración de autenticación incompleta en el servidor.",
@@ -65,12 +73,12 @@ export async function loginAdmin(
   const password = String(formData.get("password") ?? "");
   const next = sanitizeNextPath(String(formData.get("next") ?? "/admin"));
 
-  const [userOk, passOk] = await Promise.all([
+  const [userOk, passwordCheck] = await Promise.all([
     timingSafeEqualStrings(user, expectedUser),
-    timingSafeEqualStrings(password, expectedPassword),
+    verifyConfiguredAdminPassword(password),
   ]);
 
-  if (!userOk || !passOk) {
+  if (!userOk || !passwordCheck.valid) {
     return { error: "Usuario o contraseña incorrectos." };
   }
 

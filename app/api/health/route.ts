@@ -13,7 +13,8 @@ export async function GET() {
     ),
     adminAuthEnv: Boolean(
       process.env.ADMIN_USER &&
-        process.env.ADMIN_PASSWORD &&
+        (process.env.ADMIN_PASSWORD_HASH?.trim() ||
+          process.env.ADMIN_PASSWORD) &&
         (process.env.ADMIN_SESSION_SECRET?.length ?? 0) >=
           MIN_SESSION_SECRET_LENGTH,
     ),

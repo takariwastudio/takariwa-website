@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { isAdminAuthenticated } from "@/lib/admin-guard";
 import { AdminSidebar } from "@/components/admin/sidebar";
 
 export const metadata: Metadata = {
@@ -8,15 +10,16 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function AdminLayout({
+export default async function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  if (!(await isAdminAuthenticated())) {
+    redirect("/admin/login");
+  }
+
   return (
-    // flex-col en mobile: la barra superior (dentro de AdminSidebar) queda
-    // arriba y el contenido debajo, apilados. md:flex-row: layout de
-    // columna normal, sidebar a la izquierda, contenido a la derecha.
     <div className="admin flex min-h-dvh flex-col bg-background text-foreground md:flex-row">
       <AdminSidebar />
       <main className="min-w-0 flex-1 overflow-x-hidden">{children}</main>

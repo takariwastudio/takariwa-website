@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { isAutomatedBotRequest } from "@/lib/bot-protection";
 import { notifyNewContact } from "@/lib/email";
 import { notifyDiscordContact } from "@/lib/discord";
 import { checkDistributedRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -38,6 +39,11 @@ export async function submitContact(
   if (isHoneypotTriggered(payload as unknown as Record<string, unknown>)) {
     console.warn("Honeypot triggered en submitContact");
     return { ok: true };
+  }
+
+  if (await isAutomatedBotRequest()) {
+    console.warn("BotID bloqueó envío automatizado en submitContact");
+    return { ok: false, error: "Solicitud rechazada." };
   }
 
   try {

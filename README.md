@@ -21,7 +21,8 @@ Copia `.env.example` a `.env.local` y configura:
 | `NEXT_PUBLIC_SUPABASE_URL` | URL del proyecto Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publishable / anon key (solo lectura pública sobre tablas autorizadas) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service role key (exclusiva de servidor) |
-| `ADMIN_USER` / `ADMIN_PASSWORD` | Credenciales del panel `/admin` |
+| `ADMIN_USER` | Usuario del panel `/admin` |
+| `ADMIN_PASSWORD_HASH` | Hash `scrypt` de la clave del panel (`npm run hash-password -- "clave"`). Mantiene soporte legacy a `ADMIN_PASSWORD` si aún no se define |
 | `ADMIN_SESSION_SECRET` | Secreto HMAC de al menos 32 caracteres (`openssl rand -hex 32`) |
 | `RESEND_API_KEY` / `NOTIFY_EMAIL` / `NOTIFY_FROM` | Envío de notificaciones por correo |
 | `DISCORD_WEBHOOK_URL` / `DISCORD_STATUS_WEBHOOK_URL` | Alertas operativas en Discord |

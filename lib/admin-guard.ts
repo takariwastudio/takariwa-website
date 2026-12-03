@@ -1,3 +1,4 @@
+import "server-only";
 import { cookies } from "next/headers";
 import {
   MIN_SESSION_SECRET_LENGTH,
